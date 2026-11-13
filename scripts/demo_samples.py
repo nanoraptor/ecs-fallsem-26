@@ -84,10 +84,11 @@ def load_model():
         sys.exit(1)
 
 
-def analyze_sample(model, values, sample_name="Soil Sample"):
+def analyze_sample(model, values, sample_name="Soil Sample", fix_crop=None):
     """
     Evaluates an 8-item sensor list [N, P, K, temp, hum, ph, rainfall, water_temp].
     Returns a structured analysis dictionary.
+    Supports fix_crop (locks crop cultivar and dynamically adapts fertilizer).
     """
     n, p, k, temp, hum, ph_val, rainfall, water_temp = values[:8]
 
@@ -98,6 +99,7 @@ def analyze_sample(model, values, sample_name="Soil Sample"):
             "values": values,
             "is_zero": True,
             "is_disc": False,
+            "is_fixed": False,
             "crop": "Please insert soil sample",
             "score": 0.0,
             "top_crops": [],
@@ -116,6 +118,7 @@ def analyze_sample(model, values, sample_name="Soil Sample"):
             "values": values,
             "is_zero": False,
             "is_disc": True,
+            "is_fixed": False,
             "crop": "NPK Sensor Disconnected",
             "score": 0.0,
             "top_crops": [],
@@ -129,7 +132,9 @@ def analyze_sample(model, values, sample_name="Soil Sample"):
 
     # Model inference
     X = pd.DataFrame([[n, p, k, temp, hum, ph_val, rainfall]], columns=FEATURE_NAMES)
-    prediction = model.predict(X)[0]
+    model_prediction = model.predict(X)[0]
+    is_fixed = bool(fix_crop and str(fix_crop).strip().lower() in [str(c).lower() for c in getattr(model, "classes_", [])])
+    prediction = str(fix_crop).strip().lower() if is_fixed else model_prediction
 
     top_crops = []
     top_score = 0.99
@@ -146,12 +151,15 @@ def analyze_sample(model, values, sample_name="Soil Sample"):
     summary = ""
     try:
         if hasattr(model, "explain_reading"):
-            exp = model.explain_reading([n, p, k, temp, hum, ph_val, rainfall])
+            exp = model.explain_reading(
+                [n, p, k, temp, hum, ph_val, rainfall],
+                target_crop=prediction if is_fixed else None,
+            )
             summary = exp.get("summary", "")
     except Exception:
         summary = f"Agronomic conditions match requirements for {prediction}."
 
-    # Chemistry & Fertilizer
+    # Chemistry & Fertilizer (dynamically calculated for the crop)
     ph_status, ph_action, _ = evaluate_ph(ph_val)
     fert_mix, fert_reason = recommend_fertilizer(prediction, n, p, k, ph_val)
 
@@ -161,12 +169,15 @@ def analyze_sample(model, values, sample_name="Soil Sample"):
         if pattern.search(fert_mix):
             rates.append(rate_text)
 
+    crop_display = f"{str(prediction).capitalize()} (Fixed)" if is_fixed else str(prediction).capitalize()
+
     return {
         "name": sample_name,
         "values": values,
         "is_zero": False,
         "is_disc": False,
-        "crop": str(prediction).capitalize(),
+        "is_fixed": is_fixed,
+        "crop": crop_display,
         "score": top_score,
         "top_crops": top_crops,
         "ph_status": ph_status,
@@ -335,17 +346,20 @@ def main():
     parser.add_argument("--serial", action="store_true", help="Capture live readings from ESP32 over serial")
     parser.add_argument("--manual", action="store_true", help="Manually enter sensor readings for each sample")
     parser.add_argument("--port", default="/dev/ttyUSB0", help="Serial port (default: /dev/ttyUSB0)")
+    parser.add_argument("--fix-crop", default=None, help="Fix crop to a specific cultivar (e.g. rice, maize) so fertilizer adapts to it across all samples")
     args = parser.parse_args()
 
     model = load_model()
     history = {}
+    fixed_crop = args.fix_crop
 
     # If simulate flag passed, automatically evaluate all 3 and show comparison
     if args.simulate:
-        print(f"\n{BOLD}{GREEN}=== SOILSAGE DEMO: 3 ARTIFACT SOIL SAMPLES (SIMULATION MODE) ==={RESET}")
+        title_extra = f" [FIXED CULTIVAR: {fixed_crop.upper()}]" if fixed_crop else ""
+        print(f"\n{BOLD}{GREEN}=== SOILSAGE DEMO: 3 ARTIFACT SOIL SAMPLES (SIMULATION MODE){title_extra} ==={RESET}")
         for idx in (1, 2, 3):
             preset = SAMPLE_PRESETS[idx]
-            res = analyze_sample(model, preset["values"], preset["name"])
+            res = analyze_sample(model, preset["values"], preset["name"], fix_crop=fixed_crop)
             history[idx] = res
             print_single_report(res)
             time.sleep(0.5)
@@ -355,21 +369,37 @@ def main():
 
     # Interactive loop
     while True:
+        fixed_label = f"{GREEN}{fixed_crop.capitalize()} (Fixed){RESET}" if fixed_crop else f"{DIM}Auto Recommend{RESET}"
         print(f"\n{BOLD}══════════════════════════════════════════════════════{RESET}")
         print(f"{BOLD}       SOILSAGE 3-SOIL SAMPLE DEMO CONSOLE             {RESET}")
         print(f"{BOLD}══════════════════════════════════════════════════════{RESET}")
+        print(f" Cultivar Mode: {fixed_label}")
         print(f" [1] Capture / Test {BOLD}Soil Sample 1{RESET} {'(Recorded: ' + history[1]['crop'] + ')' if 1 in history else ''}")
         print(f" [2] Capture / Test {BOLD}Soil Sample 2{RESET} {'(Recorded: ' + history[2]['crop'] + ')' if 2 in history else ''}")
         print(f" [3] Capture / Test {BOLD}Soil Sample 3{RESET} {'(Recorded: ' + history[3]['crop'] + ')' if 3 in history else ''}")
+        print(f" [F] Set/Toggle {BOLD}Fixed Crop{RESET}")
         print(f" [0] Test {BOLD}Baseline (Sensor in Air / Dry){RESET}")
         print(f" [C] Show {BOLD}{MAGENTA}Side-by-Side Comparison Matrix{RESET}")
         print(f" [P] Load {BOLD}Archetypal Presets (Paddy, Legume, Fruit){RESET}")
         print(f" [Q] Quit")
         print(f"──────────────────────────────────────────────────────")
 
-        choice = input(f"{BOLD}Select an option [1/2/3/0/C/P/Q]: {RESET}").strip().upper()
+        choice = input(f"{BOLD}Select an option [1/2/3/F/0/C/P/Q]: {RESET}").strip().upper()
 
-        if choice in ("1", "2", "3"):
+        if choice == "F":
+            valid = [str(c).lower() for c in getattr(model, "classes_", [])]
+            print(f"\nAvailable crops: {', '.join(sorted(valid))}")
+            new_crop = input(f"Enter crop name to fix (or press Enter for Auto): ").strip().lower()
+            if not new_crop:
+                fixed_crop = None
+                print(f"{GREEN}Auto recommendation restored.{RESET}")
+            elif new_crop in valid:
+                fixed_crop = new_crop
+                print(f"{GREEN}Crop fixed to {fixed_crop.capitalize()}. Fertilizer will adapt to this crop.{RESET}")
+            else:
+                print(f"{RED}Unknown crop '{new_crop}'. Kept as {fixed_crop or 'Auto'}.{RESET}")
+
+        elif choice in ("1", "2", "3"):
             idx = int(choice)
             s_name = f"Soil Sample {idx}"
             print(f"\n{CYAN}>>> Evaluating {s_name} <<<{RESET}")
@@ -402,13 +432,13 @@ def main():
                 else:
                     vals = SAMPLE_PRESETS[idx]["values"]
 
-            res = analyze_sample(model, vals, s_name)
+            res = analyze_sample(model, vals, s_name, fix_crop=fixed_crop)
             history[idx] = res
             print_single_report(res)
 
         elif choice == "0":
             print(f"\n{CYAN}>>> Testing Baseline (Sensor in Air / Dry)... <<<{RESET}")
-            res = analyze_sample(model, [0.0, 0.0, 0.0, 30.5, 70.0, 6.5, 100.0, 29.0], "Baseline (Sensor in Air)")
+            res = analyze_sample(model, [0.0, 0.0, 0.0, 30.5, 70.0, 6.5, 100.0, 29.0], "Baseline (Sensor in Air)", fix_crop=fixed_crop)
             print_single_report(res)
 
         elif choice == "C":
@@ -420,7 +450,7 @@ def main():
         elif choice == "P":
             for idx in (1, 2, 3):
                 preset = SAMPLE_PRESETS[idx]
-                history[idx] = analyze_sample(model, preset["values"], preset["name"])
+                history[idx] = analyze_sample(model, preset["values"], preset["name"], fix_crop=fixed_crop)
             print(f"{GREEN}Loaded archetypal presets for all 3 samples!{RESET}")
             print_comparison_matrix(history)
 

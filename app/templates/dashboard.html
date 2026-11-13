@@ -104,9 +104,32 @@
 
             <div class="ss-specimen-stage">
               <div class="min-w-0 flex-grow-1">
-                <div class="ss-specimen-tag">PRIMARY CULTIVAR SPECIMEN</div>
+                <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-1">
+                  <div class="ss-specimen-tag" id="cropSpecimenTag">PRIMARY CULTIVAR SPECIMEN</div>
+                  <span id="fixCropBadge" class="ss-fix-badge" title="Cultivar lock status">
+                    <span class="ss-dot"></span> Auto Recommend
+                  </span>
+                </div>
                 <div id="crop" class="ss-specimen-display ss-tnum" title="-">—</div>
                 <div id="cropAlts" class="ss-alts" aria-live="off"></div>
+
+                <!-- Fix Crop interactive action bar -->
+                <div class="ss-fix-crop-toolbar" id="fixCropBar">
+                  <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <button type="button" id="btnFixCrop" class="ss-fix-btn" title="Lock the currently recommended crop so fertilizer adapts to it as soil fluctuates">
+                      <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                      Fix Crop
+                    </button>
+                    <select id="cropSelect" class="ss-crop-select" title="Lock to a specific crop or return to auto AI recommendation">
+                      <option value="">Auto (AI Recommended)</option>
+                    </select>
+                    <button type="button" id="btnUnlockCrop" class="ss-unlock-btn d-none" title="Unlock crop and return to automatic AI model recommendation">
+                      <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
+                      Unlock
+                    </button>
+                  </div>
+                  <span id="fixCropHelp" class="ss-mono-caption" style="font-size: 10.5px;">Fertilizer adapts dynamically</span>
+                </div>
               </div>
 
               <!-- Hand-crafted Botanical Specimen Stamp with #00ff00 Lime Spark nodes -->
@@ -159,7 +182,7 @@
           <div>
             <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
               <span class="ss-section-title">◉ 02 / Fertilizer mix</span>
-              <span class="ss-mono-tag">AMENDMENT PLAN</span>
+              <span class="ss-mono-tag" id="fertPlanTag">AMENDMENT PLAN</span>
             </div>
 
             <div id="fertilizer" class="d-none" title="-">—</div>

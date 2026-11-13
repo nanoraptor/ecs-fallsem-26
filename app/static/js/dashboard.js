@@ -284,6 +284,18 @@
     var top = { crop: String(list[0].crop), score: Number(list[0].score) };
     if (!isFinite(top.score)) top.score = 1;
 
+    var isFixed = Boolean(data && data.is_fixed && data.fixed_crop);
+    if (isFixed) {
+      var html = '<span class="ss-alts-note">AI model suggests</span>';
+      for (var k = 0; k < Math.min(list.length, 3); k++) {
+        var sVal = Number(list[k].score);
+        var pct = (isFinite(sVal) && sVal > 0) ? (sVal * 100).toFixed(1) + "%" : "";
+        html += '<span class="ss-alt"><b>' + escHtml(titleCase(list[k].crop)) + '</b><span>' + pct + '</span></span>';
+      }
+      box.innerHTML = html;
+      return { topScore: top.score, topCrop: top.crop };
+    }
+
     // Filter valid runner-ups with non-zero probability (strictly not 0.0%)
     var validAlts = [];
     for (var i = 1; i < list.length; i++) {
@@ -348,12 +360,16 @@
     }
 
     if (titleEl && cropName) {
-      titleEl.textContent = "◉ 03 / Why " + cropName + " fits your soil";
+      if (data && data.is_fixed) {
+        titleEl.textContent = "◉ 03 / Soil suitability for " + cropName + " (Fixed)";
+      } else {
+        titleEl.textContent = "◉ 03 / Why " + cropName + " fits your soil";
+      }
     }
     if (!exp) return;
 
     if (badgeEl && exp.overall_suitability !== undefined) {
-      badgeEl.textContent = exp.overall_suitability + "% soil match";
+      badgeEl.textContent = exp.overall_suitability + "% " + (data && data.is_fixed ? "cultivar fit" : "soil match");
     }
     if (soilNoteEl && exp.soil_note) {
       soilNoteEl.textContent = exp.soil_note + (exp.water_note ? " · " + exp.water_note + "." : ".");
@@ -575,6 +591,113 @@
     if (label) label.textContent = text;
   }
 
+  /* ---------- fix crop feature ---------- */
+  function updateFixedCropUI(fixedCrop) {
+    var badge = document.getElementById("fixCropBadge");
+    var btnFix = document.getElementById("btnFixCrop");
+    var btnUnlock = document.getElementById("btnUnlockCrop");
+    var select = document.getElementById("cropSelect");
+    var help = document.getElementById("fixCropHelp");
+    var tag = document.getElementById("cropSpecimenTag");
+    var fertTag = document.getElementById("fertPlanTag");
+
+    var isFixed = Boolean(fixedCrop);
+    if (select) {
+      select.value = isFixed ? String(fixedCrop).toLowerCase() : "";
+    }
+    if (badge) {
+      if (isFixed) {
+        badge.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg> Fixed: ' + escHtml(titleCase(fixedCrop));
+        badge.className = "ss-fix-badge is-fixed";
+      } else {
+        badge.innerHTML = '<span class="ss-dot"></span> Auto Recommend';
+        badge.className = "ss-fix-badge";
+      }
+    }
+    if (btnFix) {
+      btnFix.classList.toggle("d-none", isFixed);
+    }
+    if (btnUnlock) {
+      btnUnlock.classList.toggle("d-none", !isFixed);
+    }
+    if (help) {
+      help.textContent = isFixed ? "Fertilizer adapting to " + titleCase(fixedCrop) : "Fertilizer adapts dynamically";
+    }
+    if (tag) {
+      tag.textContent = isFixed ? "FIXED CULTIVAR SPECIMEN" : "PRIMARY CULTIVAR SPECIMEN";
+    }
+    if (fertTag) {
+      fertTag.textContent = isFixed ? "AMENDMENT PLAN · " + escHtml(String(fixedCrop).toUpperCase()) + " (FIXED)" : "AMENDMENT PLAN";
+    }
+  }
+
+  function setFixedCrop(cropName) {
+    var payload = { crop: cropName ? String(cropName).trim().toLowerCase() : null };
+    fetch("/api/fixed_crop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.ok) {
+          updateFixedCropUI(data.fixed_crop);
+          refresh();
+        }
+      })
+      .catch(function (err) {
+        if (window.console) console.error("Error setting fixed crop:", err);
+      });
+  }
+
+  function initFixedCropControls() {
+    var select = document.getElementById("cropSelect");
+    var btnFix = document.getElementById("btnFixCrop");
+    var btnUnlock = document.getElementById("btnUnlockCrop");
+    if (!select) return;
+
+    fetch("/api/fixed_crop", { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data.ok) return;
+        if (Array.isArray(data.available_crops)) {
+          select.innerHTML = '<option value="">Auto (AI Recommended)</option>';
+          data.available_crops.forEach(function (c) {
+            var opt = document.createElement("option");
+            opt.value = c;
+            opt.textContent = titleCase(c);
+            select.appendChild(opt);
+          });
+        }
+        updateFixedCropUI(data.fixed_crop);
+      })
+      .catch(function (err) {
+        if (window.console) console.warn("Failed to load fixed crop list:", err);
+      });
+
+    if (btnFix) {
+      btnFix.addEventListener("click", function () {
+        var cropEl = document.getElementById("crop");
+        var currentCropText = (cropEl ? cropEl.textContent : "").trim().toLowerCase();
+        if (!currentCropText || currentCropText === "—" || currentCropText === "-" || /disconnected/i.test(currentCropText) || /insert/i.test(currentCropText)) {
+          return;
+        }
+        setFixedCrop(currentCropText);
+      });
+    }
+
+    if (btnUnlock) {
+      btnUnlock.addEventListener("click", function () {
+        setFixedCrop(null);
+      });
+    }
+
+    select.addEventListener("change", function () {
+      var chosen = select.value || null;
+      setFixedCrop(chosen);
+    });
+  }
+
   /* ---------- main poll ---------- */
   function updateSensor(id, val, isMissing, fmt) {
     var el = document.getElementById(id);
@@ -620,18 +743,28 @@
       var isDisconnected = (data.n < 0 && data.p < 0 && data.k < 0);
       var isZeroSample = (data.n === 0 && data.p === 0 && data.k === 0);
       var isNoSample = Boolean(data.npk_missing || isDisconnected || isZeroSample);
+      var isCropFixed = Boolean(data.is_fixed && data.fixed_crop);
+      updateFixedCropUI(data.fixed_crop);
+
       var altInfo = isNoSample ? { topScore: null } : renderAlts(data);
       if (isNoSample) {
         var altsBox = document.getElementById("cropAlts");
         if (altsBox) altsBox.innerHTML = "";
       }
-      var cropName = isDisconnected ? "NPK Sensor Disconnected" : (isZeroSample ? "Please insert soil sample" : ((altInfo.topCrop !== undefined) ? titleCase(altInfo.topCrop) : titleCase(data.prediction)));
+      var cropName = isDisconnected ? "NPK Sensor Disconnected"
+        : (isZeroSample ? "Please insert soil sample"
+        : (isCropFixed ? titleCase(data.fixed_crop)
+        : ((altInfo.topCrop !== undefined) ? titleCase(altInfo.topCrop) : titleCase(data.prediction))));
+
       var cropEl = document.getElementById("crop");
       cropEl.textContent = cropName;
       cropEl.title = cropName;
       var scoreEl = document.getElementById("cropScore");
       if (scoreEl) {
-        if (!isNoSample && altInfo.topScore !== null) {
+        if (isCropFixed) {
+          scoreEl.textContent = "🔒 Fixed Cultivar";
+          scoreEl.classList.remove("d-none");
+        } else if (!isNoSample && altInfo.topScore !== null) {
           var topPctVal = Number(altInfo.topScore) * 100;
           // Format with 1 decimal place; cap at 99.9% so it never shows flat 100%
           var displayScore = (topPctVal >= 99.95) ? "99.9" : topPctVal.toFixed(1);
@@ -790,6 +923,7 @@
 
   /* boot */
   setLoading(true);
+  initFixedCropControls();
   refresh();
   loadLocation().then(function (has) { if (!has) return requestBrowserLocation(true); });
   setInterval(refresh, 2000);

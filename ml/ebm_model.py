@@ -479,18 +479,33 @@ class AgronomicEBMClassifier:
         return f"Above {crop_title}'s usual {range_str} range; monitor soil balance."
 
     def explain_reading(
-        self, values: Sequence[float], top_k: int = 3
+        self, values: Sequence[float], top_k: int = 3, target_crop: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generates a clean, farmer-friendly explanation for why the predicted crop
-        is the best match for the current 7 readings [N, P, K, temp, humidity, pH, rainfall].
+        (or manually fixed/selected crop) matches the current 7 readings
+        [N, P, K, temp, humidity, pH, rainfall].
         """
         arr = np.asarray(values[:7], dtype=float).reshape(1, 7)
         probs = self.predict_proba(arr)[0]
         contribs = self._eval_feature_contributions(arr)[0]
 
         ranked_idx = np.argsort(probs)[::-1]
-        best_idx = int(ranked_idx[0])
+        is_fixed = False
+
+        if target_crop:
+            tc_clean = str(target_crop).strip().lower()
+            matching = [
+                i for i, c in enumerate(self.classes_) if str(c).strip().lower() == tc_clean
+            ]
+            if matching:
+                best_idx = int(matching[0])
+                is_fixed = True
+            else:
+                best_idx = int(ranked_idx[0])
+        else:
+            best_idx = int(ranked_idx[0])
+
         best_crop = str(self.classes_[best_idx])
         best_prob = float(probs[best_idx])
         best_contribs = contribs[best_idx]
@@ -545,44 +560,82 @@ class AgronomicEBMClassifier:
 
         crop_title = best_crop.capitalize()
         top_phrases = [f"{m['short']} ({m['value_display']})" for m in top_matches]
-        summary = (
-            f"{crop_title} is the best fit for your field because your "
-            f"{', '.join(top_phrases[:2])}, and {top_phrases[2]} match what {crop_title} needs to grow well. "
-            f"{agronomy['summary']}"
-        )
+        if is_fixed:
+            summary = (
+                f"{crop_title} (Fixed Cultivar): Current soil parameters are evaluated against {crop_title}'s agronomic profile. "
+                f"Your {', '.join(top_phrases[:2])}, and {top_phrases[2]} provide the closest alignment. "
+                f"{agronomy['summary']}"
+            )
+        else:
+            summary = (
+                f"{crop_title} is the best fit for your field because your "
+                f"{', '.join(top_phrases[:2])}, and {top_phrases[2]} match what {crop_title} needs to grow well. "
+                f"{agronomy['summary']}"
+            )
 
-        # Why best_crop beat #2 alternative in plain farmer terms
+        # Why best_crop beat #2 alternative in plain farmer terms (or compare fixed against model top choice)
         comparisons: List[Dict[str, Any]] = []
-        for alt_rank in range(1, min(top_k, len(ranked_idx))):
-            alt_idx = int(ranked_idx[alt_rank])
-            alt_crop = str(self.classes_[alt_idx])
-            alt_stats = self.crop_stats_[alt_crop]
-            diffs = best_contribs - contribs[alt_idx]
+        if is_fixed and int(ranked_idx[0]) != best_idx:
+            top_model_idx = int(ranked_idx[0])
+            top_model_crop = str(self.classes_[top_model_idx])
+            top_stats = self.crop_stats_[top_model_crop]
+            diffs = contribs[top_model_idx] - best_contribs
             decisive_j = int(np.argmax(diffs))
             fname = self.feature_names_[decisive_j]
             meta = FEATURE_META[fname]
             val = float(arr[0, decisive_j])
             u_s = f" {meta['unit']}" if meta["unit"] != "pH" else ""
-            alt_range = (
-                f"{self._fmt_val(fname, alt_stats[fname]['min'])}–"
-                f"{self._fmt_val(fname, alt_stats[fname]['max'])}{u_s}"
+            model_range = (
+                f"{self._fmt_val(fname, top_stats[fname]['min'])}–"
+                f"{self._fmt_val(fname, top_stats[fname]['max'])}{u_s}"
             )
-            best_range = (
+            fixed_range = (
                 f"{self._fmt_val(fname, crop_stats[fname]['min'])}–"
                 f"{self._fmt_val(fname, crop_stats[fname]['max'])}{u_s}"
             )
             v_disp = f"{self._fmt_val(fname, val)}{u_s}"
-
             comparisons.append(
                 {
-                    "crop": alt_crop.capitalize(),
+                    "crop": top_model_crop.capitalize(),
                     "reason": (
-                        f"Why {crop_title} over {alt_crop.capitalize()}? Your {meta['short'].lower()} "
-                        f"({v_disp}) fits {crop_title} ({best_range}) much better than "
-                        f"{alt_crop.capitalize()} (which needs {alt_range})."
+                        f"Fixed vs Model Top Choice: The model naturally favors {top_model_crop.capitalize()} because {meta['short'].lower()} "
+                        f"({v_disp}) falls inside {top_model_crop.capitalize()}'s optimal window ({model_range}) compared to {crop_title} ({fixed_range})."
                     ),
                 }
             )
+        else:
+            for alt_rank in range(1, min(top_k, len(ranked_idx))):
+                alt_idx = int(ranked_idx[alt_rank])
+                if alt_idx == best_idx:
+                    continue
+                alt_crop = str(self.classes_[alt_idx])
+                alt_stats = self.crop_stats_[alt_crop]
+                diffs = best_contribs - contribs[alt_idx]
+                decisive_j = int(np.argmax(diffs))
+                fname = self.feature_names_[decisive_j]
+                meta = FEATURE_META[fname]
+                val = float(arr[0, decisive_j])
+                u_s = f" {meta['unit']}" if meta["unit"] != "pH" else ""
+                alt_range = (
+                    f"{self._fmt_val(fname, alt_stats[fname]['min'])}–"
+                    f"{self._fmt_val(fname, alt_stats[fname]['max'])}{u_s}"
+                )
+                best_range = (
+                    f"{self._fmt_val(fname, crop_stats[fname]['min'])}–"
+                    f"{self._fmt_val(fname, crop_stats[fname]['max'])}{u_s}"
+                )
+                v_disp = f"{self._fmt_val(fname, val)}{u_s}"
+
+                comparisons.append(
+                    {
+                        "crop": alt_crop.capitalize(),
+                        "reason": (
+                            f"Why {crop_title} over {alt_crop.capitalize()}? Your {meta['short'].lower()} "
+                            f"({v_disp}) fits {crop_title} ({best_range}) much better than "
+                            f"{alt_crop.capitalize()} (which needs {alt_range})."
+                        ),
+                    }
+                )
 
         return {
             "crop": best_crop,
@@ -593,6 +646,7 @@ class AgronomicEBMClassifier:
             "soil_note": agronomy.get("soil_note", ""),
             "factors": factors,
             "comparisons": comparisons,
+            "is_fixed": is_fixed,
         }
 
     def explain(self, X: Union[pd.DataFrame, np.ndarray, Sequence[Any]]) -> List[Dict[str, Any]]:

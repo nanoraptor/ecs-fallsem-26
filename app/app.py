@@ -136,27 +136,51 @@ def recommend_fertilizer(crop: str, n: float, p: float, k: float, ph_val: float)
         "chickpea": "SSP + MOP",
         "lentil": "SSP",
         "kidneybeans": "SSP + MOP",
+        "pigeonpeas": "DAP + MOP",
+        "mothbeans": "SSP",
+        "mungbean": "DAP",
+        "blackgram": "DAP",
+        "pomegranate": "NPK 10-10-10",
+        "watermelon": "NPK 19-19-19",
+        "muskmelon": "NPK 19-19-19",
+        "orange": "NPK 10-10-10",
+        "papaya": "NPK 14-14-14",
+        "coconut": "NPK 13-5-26",
+        "jute": "NPK 20-10-10",
     }
     base_fertilizer = crop_map.get(crop_key, "NPK 19-19-19")
-    reasons = [f"Crop support for {crop_key or 'predicted crop'}."]
+    reasons = [f"Crop support for {crop_key.capitalize() if crop_key else 'predicted crop'}."]
     additives = []
 
-    if n < 50:
+    c_stats = None
+    if "model" in globals() and model is not None and hasattr(model, "crop_stats_") and isinstance(model.crop_stats_, dict):
+        c_stats = model.crop_stats_.get(crop_key)
+
+    if c_stats:
+        n_thresh = float(c_stats["Nitrogen"]["q25"] if "q25" in c_stats["Nitrogen"] else c_stats["Nitrogen"]["min"])
+        p_thresh = float(c_stats["phosphorus"]["q25"] if "q25" in c_stats["phosphorus"] else c_stats["phosphorus"]["min"])
+        k_thresh = float(c_stats["potassium"]["q25"] if "q25" in c_stats["potassium"] else c_stats["potassium"]["min"])
+        ph_min = float(c_stats["ph"]["min"])
+        ph_max = float(c_stats["ph"]["max"])
+    else:
+        n_thresh, p_thresh, k_thresh, ph_min, ph_max = 50.0, 30.0, 30.0, 5.5, 7.5
+
+    if n < n_thresh:
         additives.append("Urea (Nitrogen boost)")
         reasons.append("Nitrogen is low.")
-    if p < 30:
+    if p < p_thresh:
         additives.append("SSP / DAP (Phosphorus boost)")
         reasons.append("Phosphorus is low.")
-    if k < 30:
+    if k < k_thresh:
         additives.append("MOP (Potassium boost)")
         reasons.append("Potassium is low.")
 
     fertilizer_parts = [base_fertilizer] + additives
 
-    if ph_val < 5.5:
+    if ph_val < ph_min or ph_val < 5.5:
         fertilizer_parts.append("Agricultural Lime")
         reasons.append("Soil is acidic, so lime is recommended.")
-    elif ph_val > 7.5:
+    elif ph_val > ph_max or ph_val > 7.5:
         fertilizer_parts.append("Organic Compost")
         reasons.append("Soil is alkaline, so organic matter is recommended.")
 
@@ -328,6 +352,7 @@ STATE_LOCK = Lock()
 SERIAL_LOCK = Lock()
 LOCATION_LOCK = Lock()
 RAINFALL_LOCK = Lock()
+FIXED_CROP = None
 LATEST_ESP32_RAW = None
 LATEST_ESP32_VALUES = None
 LATEST_ESP32_TIMESTAMP = 0.0
@@ -340,6 +365,25 @@ def index():
 @app.get("/favicon.ico")
 def favicon():
     return send_from_directory("static/img", "favicon.svg", mimetype="image/svg+xml")
+
+
+def get_fixed_crop():
+    with STATE_LOCK:
+        return FIXED_CROP
+
+
+def set_fixed_crop(crop_name):
+    global FIXED_CROP
+    with STATE_LOCK:
+        if not crop_name or str(crop_name).strip().lower() in ("none", "null", "auto", ""):
+            FIXED_CROP = None
+            return None
+        c_clean = str(crop_name).strip().lower()
+        valid = [str(c).lower() for c in getattr(model, "classes_", [])]
+        if valid and c_clean not in valid:
+            raise ValueError(f"Invalid crop '{crop_name}'. Valid crops: {', '.join(sorted(valid))}")
+        FIXED_CROP = c_clean
+        return FIXED_CROP
 
 
 def get_mode():
@@ -691,6 +735,7 @@ def get_reading():
         esp32_raw = LATEST_ESP32_RAW
         esp32_values = list(LATEST_ESP32_VALUES) if LATEST_ESP32_VALUES else None
         esp32_ts = LATEST_ESP32_TIMESTAMP
+        fixed_crop = FIXED_CROP
 
     if mode == "serial":
         acquired = SERIAL_LOCK.acquire(timeout=2.0)
@@ -835,7 +880,14 @@ def get_reading():
             "rainfall",
         ]
         X = pd.DataFrame([ml_values[:7]], columns=feature_names)
-        prediction = model.predict(X)[0]
+        model_prediction = model.predict(X)[0]
+        valid_crops = [str(c).lower() for c in getattr(model, "classes_", [])]
+        if fixed_crop and fixed_crop.lower() in valid_crops:
+            prediction = fixed_crop.lower()
+            is_fixed = True
+        else:
+            prediction = model_prediction
+            is_fixed = False
 
         # Real top-4 class probabilities for the alternatives strip
         top_crops = []
@@ -855,7 +907,10 @@ def get_reading():
         explanation = None
         try:
             if hasattr(model, "explain_reading"):
-                explanation = model.explain_reading(ml_values[:7])
+                explanation = model.explain_reading(
+                    ml_values[:7],
+                    target_crop=prediction if is_fixed else None,
+                )
         except Exception:
             explanation = None
 
@@ -879,6 +934,9 @@ def get_reading():
         "water_temp": values[7],
         "rainfall_meta": rainfall_meta,
         "prediction": str(prediction),
+        "fixed_crop": fixed_crop if ('is_fixed' in locals() and is_fixed) else None,
+        "is_fixed": bool('is_fixed' in locals() and is_fixed),
+        "model_prediction": str(model_prediction) if "model_prediction" in locals() else str(prediction),
         "npk_missing": npk_missing,
         "top_crops": top_crops,
         "explanation": explanation,
@@ -893,10 +951,45 @@ def get_reading():
     }
 
 
+@app.route("/api/fixed_crop", methods=["GET", "POST"])
+def api_fixed_crop():
+    global LATEST_READING
+    if request.method == "GET":
+        with STATE_LOCK:
+            cur_fixed = FIXED_CROP
+            valid_crops = [str(c).lower() for c in getattr(model, "classes_", [])]
+        return jsonify({
+            "ok": True,
+            "fixed_crop": cur_fixed,
+            "is_fixed": bool(cur_fixed),
+            "available_crops": sorted(valid_crops) if valid_crops else []
+        })
+
+    payload = request.get_json(silent=True) or {}
+    crop = payload.get("crop")
+    try:
+        updated_fixed = set_fixed_crop(crop)
+        with LATEST_READING_LOCK:
+            LATEST_READING = None
+        return jsonify({
+            "ok": True,
+            "fixed_crop": updated_fixed,
+            "is_fixed": bool(updated_fixed),
+            "message": f"Cultivar locked to {updated_fixed.capitalize()}." if updated_fixed else "Cultivar unlocked. Model auto-recommendation active."
+        })
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
 @app.get("/api/reading")
 def api_reading():
     global LATEST_READING
     try:
+        fix_param = request.args.get("fix_crop")
+        if fix_param is not None:
+            set_fixed_crop(fix_param)
+            with LATEST_READING_LOCK:
+                LATEST_READING = None
         reading = get_reading()
         with LATEST_READING_LOCK:
             LATEST_READING = dict(reading)

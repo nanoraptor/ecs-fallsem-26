@@ -496,6 +496,104 @@ body {
   font-weight: 600;
 }
 
+/* Fix Crop Toolbar & Controls */
+.ss-fix-crop-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1.5px solid var(--ss-hairline-subtle);
+}
+
+.ss-fix-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1.5px solid var(--ss-hairline);
+  border-radius: var(--radius-buttons);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--ss-surface-elevated);
+  color: var(--ss-text);
+  letter-spacing: 0.02em;
+  transition: all 0.2s var(--ss-ease);
+}
+
+.ss-fix-badge .ss-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #262626;
+  display: inline-block;
+}
+
+.ss-fix-badge.is-fixed {
+  background: var(--color-lime-spark);
+  color: #000000;
+  border-color: #262626;
+  box-shadow: 0 0 10px rgba(0, 255, 0, 0.4);
+}
+
+.ss-fix-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1.5px solid var(--ss-hairline);
+  background: var(--ss-surface-elevated);
+  border-radius: var(--radius-buttons);
+  padding: 3px 10px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ss-text);
+  cursor: pointer;
+  transition: all 0.15s var(--ss-ease);
+}
+
+.ss-fix-btn:hover {
+  background: #ffffff;
+  transform: translateY(-1px);
+}
+
+.ss-unlock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1.5px solid var(--ss-bad);
+  background: var(--ss-bad-bg);
+  color: var(--ss-bad);
+  border-radius: var(--radius-buttons);
+  padding: 3px 10px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s var(--ss-ease);
+}
+
+.ss-unlock-btn:hover {
+  background: #f43f5e;
+  color: #ffffff;
+}
+
+.ss-crop-select {
+  border: 1.5px solid var(--ss-hairline);
+  background: #ffffff;
+  color: var(--ss-text);
+  border-radius: 6px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 20px 2px 8px;
+  height: 26px;
+  cursor: pointer;
+}
+
 /* Soil pH Litmus Gauge */
 .ss-gauge-box {
   padding-top: 16px;
