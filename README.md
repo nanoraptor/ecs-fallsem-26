@@ -14,7 +14,7 @@
 
 - [Overview](#overview)
 - [Key Features](#key-features)
-- [Hardware Architecture & 38-Pin ESP32 Wiring](#hardware-architecture--38-pin-esp32-wiring)
+- [Hardware Architecture & Setup](#hardware-architecture--setup)
 - [The 3-Pillar Console & UI Design](#the-3-pillar-console--ui-design)
 - [Project Structure](#project-structure)
 - [Installation & Quickstart](#installation--quickstart)
@@ -25,12 +25,16 @@
 - [Command Line Flags & Options](#command-line-flags--options)
 - [Explainable AI Model (EBM)](#explainable-ai-model-ebm)
 - [Troubleshooting & FAQ](#troubleshooting--faq)
+- [Team & Contributions](#team--contributions)
 
 ---
 
 ## Overview
 
 **SoilSage** is a precision agriculture cyber-physical system designed to combat soil acidification, nutrient depletion, and chemical fertilizer overuse. By integrating real-time IoT hardware telemetry with an **Agronomic Explainable Boosting Machine (EBM)**, SoilSage measures field chemistry, diagnoses macro-nutrient imbalances, recommends the optimal crop from 22 agricultural cultivars, and formulates precise chemical/organic soil amendment plans.
+
+![SoilSage Hardware Prototype & Live Dashboard](previews/Project_img.jpeg)
+*SoilSage bench prototype: 38-pin ESP32 rig with mounted pH electrode, soil slurry samples, and live Mint Greenhouse web console.*
 
 ---
 
@@ -47,99 +51,30 @@
 
 ---
 
-## Hardware Architecture & 38-Pin ESP32 Wiring
+## Hardware Architecture & Setup
 
 > [!IMPORTANT]
 > **Hardware Specification:**  
 > This system is built specifically for the **38-Pin ESP32 NodeMCU (DevKitC V4 / NodeMCU-32S)**.  
 > **Do NOT use the 30-Pin DevKit V1** — pinout locations and header assignments differ.
 
-### 38-Pin ESP32 Header Diagram
+The hardware node integrates five peripherals onto a single **38-Pin ESP32 NodeMCU-32S** using a **star ground layout** (isolating the sensitive analog pH return path from digital and 12V loads):
 
-This is the **top view** (component side up, USB at the bottom). The labels printed on the back of the board appear mirrored (left and right swapped) compared with this view.
+- **NPK Soil Sensor (RS485 Modbus RTU, 12V DC)** via a **MAX485** transceiver (`RX2`/GPIO 16, `TX2`/GPIO 17, `D4`/GPIO 4)
+- **Analog pH Probe (PH-4502C)** on `D34` (GPIO 34) through a 10kΩ series protection resistor, with a dedicated analog `GND` pin
+- **DS18B20 Waterproof Temp Probe** on `D5` (GPIO 5) with a 4.7kΩ pull-up resistor to `3V3`
+- **DHT11 Air Temp & Humidity Sensor** on `D18` (GPIO 18)
+- **16×2 I2C LCD Display (`0x27`)** on `D21` (SDA) and `D22` (SCL)
 
-```text
-                                                  ┌────────────────────────┐
-                                                  │     ESP-32S module     │
-                                                  │   (antenna end, top)   │
-                                                  ├────────────────────────┤
-  3V3 rail (DS18B20, DHT11, 4.7k pull-up) ──  3V3 │  1                   1 │ GND  ── Digital GND rail (LCD, MAX485, 12V -, DHT11, DS18B20)
-                                               EN │  2                   2 │ D23
-                                               VP │  3                   3 │ D22  ── LCD SCL
-                                               VN │  4                   4 │ TX0
-         pH module AO/SIG, via 10k series ──  D34 │  5                   5 │ RX0
-                                              D35 │  6                   6 │ D21  ── LCD SDA
-                                              D32 │  7                   7 │ GND  ── Digital GND (spare, same rail)
-                                              D33 │  8                   8 │ D19
-                                              D25 │  9                   9 │ D18  ── DHT11 DATA
-                                              D26 │ 10                  10 │ D5   ── DS18B20 DATA (+4.7k to 3V3)
-                                              D27 │ 11                  11 │ D17  ── MAX485 DI  (TX2)
-                                              D14 │ 12                  12 │ D16  ── MAX485 RO  (RX2)
-                                              D12 │ 13                  13 │ D4   ── MAX485 DE + RE (jumpered)
-    pH module GND ONLY (clean analog GND) ──  GND │ 14                  14 │ D0
-                                              D13 │ 15                  15 │ D2
-                                              SD2 │ 16                  16 │ D15
-                                              SD3 │ 17                  17 │ SD1
-                                             CMD* │ 18                  18 │ SD0
-                5V rail (pH, MAX485, LCD) ──   5V │ 19                  19 │ CLK
-                                                  ├────────────────────────┤
-                                                  │        [ USB ]         │
-                                                  └────────────────────────┘
-```
+![SoilSage 38-Pin ESP32 Circuit & Wiring Schematic](previews/Project_img.png)
 
-`*` The pin just above `5V` may be silkscreened `GND` on some boards, but it is `CMD` on standard 38-pin boards. Do not use it.  
-`VP` = GPIO36, `VN` = GPIO39, `TX0` = GPIO1, `RX0` = GPIO3, `D17` = TX2, `D16` = RX2.
+### Detailed Hardware Documentation
 
-### Complete Pin Connections
-
-| Module | Pin | 38-Pin ESP32 Pin | Purpose & Electrical Requirement |
-| --- | --- | --- | --- |
-| **Analog pH Probe** | `SIG` / `AO` | **`D34`** (GPIO 34) | In series through **10kΩ protection resistor** (protects ADC1_CH6) |
-| | `VCC` | `VIN` (5V) | Powered from 5V rail |
-| | `GND` | **`GND` (left header, row 14)** | **Dedicated clean analog ground: pH sensor only.** Do not share this pin with any other module (see [Grounding](#grounding-star-ground-layout)) |
-| **MAX485 Converter** | `RO` (RX) | **`RX2`** (GPIO 16) | Hardware UART2 Receive line |
-| | `DI` (TX) | **`TX2`** (GPIO 17) | Hardware UART2 Transmit line |
-| | `DE` & `RE` | **`D4`** (GPIO 4) | Jumpered together (High = Transmit, Low = Receive) |
-| | `VCC` | `VIN` (5V) | TTL Transceiver power |
-| | `GND` | Digital `GND` rail | Digital / power ground (right header `GND`) |
-| | `A` & `B` | NPK Sensor `A` & `B` | Differential RS485 twisted-pair |
-| **NPK Sensor (3-Prong)** | Brown Wire | **12V DC (+)** | External 12V 1A/2A DC power supply |
-| | Black Wire | **12V DC (-)** | **CRITICAL: MUST bridge to the Digital `GND` rail (ESP32 GND)** |
-| | Yellow Wire | MAX485 `A` | RS485 Non-inverting data |
-| | Blue Wire | MAX485 `B` | RS485 Inverting data |
-| **DS18B20 Temp Probe** | `DATA` | **`D5`** (GPIO 5) | **4.7kΩ pull-up resistor** to 3.3V |
-| | `VCC` / `GND` | `3V3` / Digital `GND` rail | 3.3V logic level |
-| **DHT11 Air Sensor** | `DATA` | **`D18`** (GPIO 18) | Single-bus digital temperature & humidity |
-| | `VCC` / `GND` | `3V3` / Digital `GND` rail | 3.3V logic level |
-| **16×2 I2C LCD Display** | `SDA` | **`D21`** (GPIO 21) | Hardware I2C Data (`0x27`) |
-| | `SCL` | **`D22`** (GPIO 22) | Hardware I2C Clock |
-| | `VCC` / `GND` | `VIN` (5V) / Digital `GND` rail | 5V supply for display contrast & backlight |
-
-### Grounding (Star Ground Layout)
-
-The glass-bulb pH probe is a very sensitive analog instrument: a change of only about 59 mV shifts the reading by one full pH unit. If high-current or switching loads (the LCD backlight, the MAX485 transceiver, the 12V NPK supply) share the same ground track as the pH module, their switching currents cause small voltage drops ("ground bounce") that corrupt the ADC reference and make the pH reading fluctuate.
-
-Therefore the pH module's `GND` **must go to its own, separate GND pin on the ESP32**, and everything else goes to a different GND pin:
-
-| Ground group | ESP32 GND pin | Connect only these |
-| --- | --- | --- |
-| **Clean analog ground** | Left header, row 14 (below `D12`) | pH module `GND` |
-| **Digital / power ground** | Right header, row 1 (top right), or row 7 (middle right) | Breadboard negative rail for: 16×2 LCD `GND`, MAX485 `GND`, external 12V supply `GND` (NPK black wire), DHT11 `GND`, DS18B20 `GND` |
-
-```text
- pH module GND  ───────────────►  ESP32 GND (left header, row 14)       [clean analog ground]
-
- LCD GND ─────┐
- MAX485 GND ──┤
- 12V supply − ┼──► breadboard (−) rail ──► ESP32 GND (right header, row 1 or 7)   [digital/power ground]
- DHT11 GND ───┤
- DS18B20 GND ─┘
-```
-
-> [!NOTE]
-> All `GND` pins on the ESP32 board are connected together internally. Using separate pins does not isolate the grounds. It keeps the noisy return currents from flowing through the same wire or breadboard track as the pH signal reference. The 12V supply negative must still be tied to the ESP32 ground (through the digital `GND` rail) so that all signals share a common reference.
-
-*For complete wiring diagrams and step-by-step assembly, see [`docs/setup.md`](docs/setup.md) and [`docs/wiring.md`](docs/wiring.md).*
+| Document | Contents |
+| --- | --- |
+| [`docs/wiring.md`](docs/wiring.md) | 38-pin top-view board pin map, breadboard power rails, star grounding layout, per-module ASCII schematics, and connection table |
+| [`docs/setup.md`](docs/setup.md) | Top & bottom silkscreen views, 12V common-ground architecture, dual-slope Nernst pH calibration, slurry prep, and fail-safe display protocols |
+| [`docs/component_list.md`](docs/component_list.md) | Full Bill of Materials (BOM), estimated costs, and sourcing/compatibility notes |
 
 ---
 
@@ -348,4 +283,38 @@ When the sensor prongs are dry or in air, conductivity is 0 ($N=0, P=0, K=0$). S
 
 #### 4. Why does the pH reading jump around or drift?
 
-Check the grounding first. The pH module `GND` must be on its own ESP32 GND pin (left header, row 14), separate from the LCD, MAX485, 12V supply, DHT11 and DS18B20 grounds (see [Grounding](#grounding-star-ground-layout)). Also keep the pH wires short and away from the RS485 and 12V wiring, and make sure the probe is calibrated with the pH 4.0, 7.0 and 9.2 buffers.
+Check the grounding first. The pH module `GND` must be on its own ESP32 GND pin (left header, row 14), separate from the LCD, MAX485, 12V supply, DHT11 and DS18B20 grounds (see [`docs/wiring.md`](docs/wiring.md#2-power-rails-and-grounding) and [`docs/setup.md`](docs/setup.md#3-power-architecture--critical-grounding-rule)). Also keep the pH wires short and away from the RS485 and 12V wiring, and make sure the probe is calibrated with the pH 4.0, 7.0 and 9.2 buffers.
+
+---
+
+## Team & Contributions
+
+### 1) Rahul M — System Architect & Backend Lead
+- Architected the end-to-end data flow connecting ESP32 telemetry, our ML engine, and the web dashboard.
+- Built the core Python backend and API handling, EBM Inference routing, and live response delivery.
+- Led full-system integration and deployment across hardware, machine learning, and frontend layers.
+
+### 2) Shyam — ML Data & Model Training
+- Analyzed and preprocessed the agricultural dataset across N, P, K, pH, temperature, and humidity features.
+- Trained and benchmarked an Explainable Boosting Machine (EBM) for accurate, glass-box crop classification.
+- Validated model performance and packaged the trained artifact for live backend inference.
+
+### 3) Nikhil Batchu ( Xennonite ) — ML Inference, Explainability & Soil Neutralization
+- Built the production ML inference module integrating our Explainable Boosting Machine (EBM).
+- Surfaced feature-level contribution breakdowns so every crop prediction is transparent and verifiable.
+- Engineered the soil neutralization recommendation logic to translate live pH and nutrient deficits into actionable adjustments.
+
+### 4) Saketha Ram — Embedded Systems & Hardware Engineering
+- Designed the circuit wiring and assembled the multi-sensor ESP32 prototype (NPK, pH, DS18B20, DHT11, and I2C LCD).
+- Wrote and executed standalone bring-up and calibration routines to stabilize raw sensor readings.
+- Developed the unified ESP32 firmware to stream structured telemetry over both Wi-Fi and serial pipelines.
+
+### 5) Abhiram — Frontend & Data Visualization
+- Designed and built the responsive dashboard using Tabler UI and Chart.js.
+- Implemented real-time visual indicators for soil metrics, crop predictions, and neutralization advice.
+- Tested light/dark themes, mobile/tablet responsiveness, and print-ready report layouts.
+
+### 6) Sanjeev — Telemetry & Simulation Engineer
+- Built the serial telemetry bridge to parse and stream live ESP32 sensor payloads into the backend reliably.
+- Developed a software-based hardware simulator to emulate real-time sensor streams for offline backend and ML testing.
+- Engineered synthetic and worst-case soil profile generators to stress-test edge cases across the entire pipeline.
